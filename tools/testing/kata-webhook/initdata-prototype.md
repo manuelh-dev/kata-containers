@@ -193,8 +193,8 @@ The webhook treats both as opaque JSON and does not define their schema.
 [`samples/settings/`](samples/settings/) contains examples in the format the
 guest-side enforcer expects. Their values match the OCI specs containerd 2.3.5
 generated for application containers on a test cluster.
-`make prototype-deploy-webhook` stores each file in a ConfigMap mounted into
-the webhook:
+`make prototype-deploy-webhook` stores each file in a ConfigMap that the
+webhook watches, so edits apply to new Pods without a restart:
 
 | Entry | File variable | ConfigMap |
 | --- | --- | --- |
@@ -211,6 +211,18 @@ OCI_SETTINGS_FILE=samples/settings/oci-settings.json \
 CLUSTER_SETTINGS_FILE=samples/settings/cluster-settings.json \
 make prototype-deploy-webhook
 ```
+
+To change the injected content later, update the ConfigMap with the same
+command the script uses, e.g., for the OCI settings:
+
+```bash
+kubectl -n kata-initdata-webhook create configmap kata-initdata-webhook-oci-settings \
+  --from-file=oci-settings.json=samples/settings/oci-settings.json \
+  --dry-run=client -o yaml | kubectl apply -f -
+```
+
+This also works for the Agent policy ConfigMap
+`kata-initdata-webhook-agent-policy`, with the key `policy.rego`.
 
 ## Explanations on inspecting the guest
 

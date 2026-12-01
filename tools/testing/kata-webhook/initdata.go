@@ -11,8 +11,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -31,7 +29,7 @@ const (
 )
 
 // injectionMode controls how the webhook handles an init-data entry that it
-// injects from a file.
+// injects from a ConfigMap.
 type injectionMode string
 
 const (
@@ -55,37 +53,12 @@ func parseInjectionMode(value string) (injectionMode, error) {
 	}
 }
 
-// initDataEntry is an init-data entry that the webhook injects from a file.
+// initDataEntry is an init-data entry that the webhook injects from a
+// ConfigMap.
 type initDataEntry struct {
 	key     string
 	mode    injectionMode
 	content string
-}
-
-func loadInitDataEntry(key, modeValue, file string) (initDataEntry, error) {
-	mode, err := parseInjectionMode(modeValue)
-	if err != nil {
-		return initDataEntry{}, fmt.Errorf("%s: %w", key, err)
-	}
-	if mode == injectionPreserve {
-		return initDataEntry{key: key, mode: mode}, nil
-	}
-	if file == "" {
-		return initDataEntry{}, fmt.Errorf("%s: mode %q requires a file", key, mode)
-	}
-
-	content, err := os.ReadFile(file)
-	if err != nil {
-		return initDataEntry{}, fmt.Errorf("%s: %w", key, err)
-	}
-	if len(bytes.TrimSpace(content)) == 0 {
-		return initDataEntry{}, fmt.Errorf("%s: file %s is empty", key, file)
-	}
-	if strings.HasSuffix(key, ".json") && !json.Valid(content) {
-		return initDataEntry{}, fmt.Errorf("%s: file %s is not valid JSON", key, file)
-	}
-
-	return initDataEntry{key: key, mode: mode, content: string(content)}, nil
 }
 
 // apply updates the entry in data according to the mode, and reports whether

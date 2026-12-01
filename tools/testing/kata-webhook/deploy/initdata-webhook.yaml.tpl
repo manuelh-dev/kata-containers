@@ -7,6 +7,45 @@ kind: Namespace
 metadata:
   name: kata-initdata-webhook
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kata-initdata-webhook
+  namespace: kata-initdata-webhook
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kata-initdata-webhook
+  namespace: kata-initdata-webhook
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    resourceNames:
+      - kata-initdata-webhook-agent-policy
+      - kata-initdata-webhook-oci-settings
+      - kata-initdata-webhook-cluster-settings
+    verbs:
+      - get
+      - list
+      - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kata-initdata-webhook
+  namespace: kata-initdata-webhook
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kata-initdata-webhook
+subjects:
+  - kind: ServiceAccount
+    name: kata-initdata-webhook
+    namespace: kata-initdata-webhook
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -22,6 +61,7 @@ spec:
       labels:
         app: kata-initdata-webhook
     spec:
+      serviceAccountName: kata-initdata-webhook
       containers:
         - name: webhook
           image: ${WEBHOOK_IMAGE}
@@ -32,9 +72,9 @@ spec:
             - -only-namespaces-regexp=^default$
             - -initdata-runtime-classes=${INITDATA_RUNTIME_CLASSES}
             - -agent-policy-mode=${AGENT_POLICY_MODE}
-            - -agent-policy-file=/etc/webhook/agent-policy/policy.rego
-            - -oci-settings-file=${WEBHOOK_OCI_SETTINGS_FILE}
-            - -cluster-settings-file=${WEBHOOK_CLUSTER_SETTINGS_FILE}
+            - -agent-policy-configmap=kata-initdata-webhook-agent-policy
+            - -oci-settings-configmap=kata-initdata-webhook-oci-settings
+            - -cluster-settings-configmap=kata-initdata-webhook-cluster-settings
           ports:
             - name: https
               containerPort: 8080
@@ -55,30 +95,10 @@ spec:
             - name: certs
               mountPath: /etc/webhook/certs
               readOnly: true
-            - name: agent-policy
-              mountPath: /etc/webhook/agent-policy
-              readOnly: true
-            - name: oci-settings
-              mountPath: /etc/webhook/oci-settings
-              readOnly: true
-            - name: cluster-settings
-              mountPath: /etc/webhook/cluster-settings
-              readOnly: true
       volumes:
         - name: certs
           secret:
             secretName: pod-annotate-webhook-certs
-        - name: agent-policy
-          configMap:
-            name: kata-initdata-webhook-agent-policy
-        - name: oci-settings
-          configMap:
-            name: kata-initdata-webhook-oci-settings
-            optional: true
-        - name: cluster-settings
-          configMap:
-            name: kata-initdata-webhook-cluster-settings
-            optional: true
 ---
 apiVersion: v1
 kind: Service

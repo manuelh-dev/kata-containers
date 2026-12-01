@@ -6,8 +6,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -328,43 +326,39 @@ func TestInjectSettingsIntoInitData(t *testing.T) {
 	}
 }
 
-func TestLoadInitDataEntry(t *testing.T) {
-	writeFile := func(name, content string) string {
-		path := filepath.Join(t.TempDir(), name)
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
-	policyFile := writeFile("policy.rego", "package agent_policy\n")
-	emptyFile := writeFile("empty.rego", " \n")
-	settingsFile := writeFile("settings.json", `{"services":[]}`)
-	invalidSettingsFile := writeFile("invalid.json", `{"services":`)
+func TestBuildInitDataEntries(t *testing.T) {
+	policySource := initDataSource{key: policyDataKey, mode: injectionSetIfAbsent, configMap: "policy"}
+	settingsSource := initDataSource{key: ociSettingsDataKey, mode: injectionReplace, configMap: "settings", optional: true}
 
 	tests := []struct {
-		name    string
-		key     string
-		mode    string
-		file    string
-		wantErr bool
+		name       string
+		source     initDataSource
+		configMaps map[string]map[string]string
+		wantEntry  bool
+		wantErr    bool
 	}{
-		{name: "preserve needs no file", key: policyDataKey, mode: "preserve"},
-		{name: "set-if-absent with file", key: policyDataKey, mode: "set-if-absent", file: policyFile},
-		{name: "unknown mode", key: policyDataKey, mode: "merge", file: policyFile, wantErr: true},
-		{name: "replace without file", key: policyDataKey, mode: "replace", wantErr: true},
-		{name: "missing file", key: policyDataKey, mode: "replace", file: filepath.Join(t.TempDir(), "missing.rego"), wantErr: true},
-		{name: "empty file", key: policyDataKey, mode: "fail-if-present", file: emptyFile, wantErr: true},
-		{name: "valid JSON", key: ociSettingsDataKey, mode: "replace", file: settingsFile},
-		{name: "invalid JSON", key: ociSettingsDataKey, mode: "replace", file: invalidSettingsFile, wantErr: true},
-		{name: "JSON check only for JSON entries", key: policyDataKey, mode: "replace", file: invalidSettingsFile},
-		{name: "invalid cluster settings JSON", key: clusterSettingsDataKey, mode: "replace", file: invalidSettingsFile, wantErr: true},
+		{name: "policy", source: policySource, configMaps: map[string]map[string]string{"policy": {policyDataKey: "package agent_policy\n"}}, wantEntry: true},
+		{name: "missing policy ConfigMap", source: policySource, wantErr: true},
+		{name: "missing policy key", source: policySource, configMaps: map[string]map[string]string{"policy": {}}, wantErr: true},
+		{name: "empty policy", source: policySource, configMaps: map[string]map[string]string{"policy": {policyDataKey: " \n"}}, wantErr: true},
+		{name: "JSON check only for JSON entries", source: policySource, configMaps: map[string]map[string]string{"policy": {policyDataKey: `{"services":`}}, wantEntry: true},
+		{name: "settings", source: settingsSource, configMaps: map[string]map[string]string{"settings": {ociSettingsDataKey: `{"services":[]}`}}, wantEntry: true},
+		{name: "missing optional settings ConfigMap", source: settingsSource},
+		{name: "invalid settings JSON", source: settingsSource, configMaps: map[string]map[string]string{"settings": {ociSettingsDataKey: `{"services":`}}, wantErr: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := loadInitDataEntry(tt.key, tt.mode, tt.file)
+			get := func(name string) (*corev1.ConfigMap, bool) {
+				data, ok := tt.configMaps[name]
+				return &corev1.ConfigMap{Data: data}, ok
+			}
+			entries, err := buildInitDataEntries([]initDataSource{tt.source}, get)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("expected error: %v, got: %v", tt.wantErr, err)
+			}
+			if got := len(entries) == 1; got != tt.wantEntry {
+				t.Fatalf("expected an entry: %v, got: %v", tt.wantEntry, entries)
 			}
 		})
 	}

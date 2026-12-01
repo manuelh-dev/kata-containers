@@ -12,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -118,7 +119,11 @@ func annotatePodMutator(_ context.Context, ar *kwhmodel.AdmissionReview, obj met
 	}
 
 	if whPolicy.initDataRuntimeClasses[*pod.Spec.RuntimeClassName] {
-		initDataMutated, err := injectIntoInitData(pod, ar.Namespace, whPolicy.initDataEntries)
+		var entries []initDataEntry
+		if loaded := whPolicy.initDataEntries.Load(); loaded != nil {
+			entries = *loaded
+		}
+		initDataMutated, err := injectIntoInitData(pod, ar.Namespace, entries)
 		if err != nil {
 			return nil, fmt.Errorf("inject into init-data: %w", err)
 		}
@@ -138,22 +143,22 @@ func annotatePodMutator(_ context.Context, ar *kwhmodel.AdmissionReview, obj met
 }
 
 type config struct {
-	certFile               string
-	keyFile                string
-	nsBlacklist            string
-	nsOnlyRegexp           string
-	initDataRuntimeClasses string
-	agentPolicyMode        string
-	agentPolicyFile        string
-	ociSettingsFile        string
-	clusterSettingsFile    string
+	certFile                 string
+	keyFile                  string
+	nsBlacklist              string
+	nsOnlyRegexp             string
+	initDataRuntimeClasses   string
+	agentPolicyMode          string
+	agentPolicyConfigMap     string
+	ociSettingsConfigMap     string
+	clusterSettingsConfigMap string
 }
 
 type policy struct {
 	nsBlacklist            map[string]bool
 	nsOnlyRegexp           *regexp.Regexp
 	initDataRuntimeClasses map[string]bool
-	initDataEntries        []initDataEntry
+	initDataEntries        atomic.Pointer[[]initDataEntry]
 }
 
 func parseRuntimeClasses(value string) (map[string]bool, error) {
@@ -185,11 +190,12 @@ func initFlags() *config {
 		"Comma separated RuntimeClass names whose Pods receive init-data injection")
 	fl.StringVar(&cfg.agentPolicyMode, "agent-policy-mode", string(injectionPreserve),
 		"How to handle policy.rego in init-data: preserve, set-if-absent, replace or fail-if-present")
-	fl.StringVar(&cfg.agentPolicyFile, "agent-policy-file", "", "Agent policy file to inject into init-data")
-	fl.StringVar(&cfg.ociSettingsFile, "oci-settings-file", "",
-		"OCI settings JSON file whose content always replaces oci-settings.json in init-data")
-	fl.StringVar(&cfg.clusterSettingsFile, "cluster-settings-file", "",
-		"Cluster settings JSON file whose content always replaces cluster-settings.json in init-data")
+	fl.StringVar(&cfg.agentPolicyConfigMap, "agent-policy-configmap", "",
+		"ConfigMap in the webhook's namespace whose policy.rego key holds the Agent policy to inject into init-data")
+	fl.StringVar(&cfg.ociSettingsConfigMap, "oci-settings-configmap", "",
+		"ConfigMap in the webhook's namespace whose oci-settings.json key, if present, always replaces oci-settings.json in init-data")
+	fl.StringVar(&cfg.clusterSettingsConfigMap, "cluster-settings-configmap", "",
+		"ConfigMap in the webhook's namespace whose cluster-settings.json key, if present, always replaces cluster-settings.json in init-data")
 
 	fl.Parse(os.Args[1:])
 	return cfg
@@ -226,28 +232,34 @@ func main() {
 	}
 	whPolicy.initDataRuntimeClasses = initDataRuntimeClasses
 
-	policyEntry, err := loadInitDataEntry(policyDataKey, cfg.agentPolicyMode, cfg.agentPolicyFile)
+	policyMode, err := parseInjectionMode(cfg.agentPolicyMode)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error loading init-data entry: %s", err)
+		fmt.Fprintf(os.Stderr, "error parsing Agent policy mode: %s", err)
 		os.Exit(1)
 	}
-	whPolicy.initDataEntries = append(whPolicy.initDataEntries, policyEntry)
-
-	// Settings have no mode: when a file is given, its content always
-	// replaces the entry, because only the webhook may provide it.
-	for _, source := range []struct{ key, file string }{
-		{ociSettingsDataKey, cfg.ociSettingsFile},
-		{clusterSettingsDataKey, cfg.clusterSettingsFile},
-	} {
-		if source.file == "" {
-			continue
-		}
-		entry, err := loadInitDataEntry(source.key, string(injectionReplace), source.file)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "error loading init-data entry: %s", err)
+	var sources []initDataSource
+	if policyMode != injectionPreserve {
+		if cfg.agentPolicyConfigMap == "" {
+			fmt.Fprintf(os.Stderr, "Agent policy mode %q requires -agent-policy-configmap", policyMode)
 			os.Exit(1)
 		}
-		whPolicy.initDataEntries = append(whPolicy.initDataEntries, entry)
+		sources = append(sources, initDataSource{key: policyDataKey, mode: policyMode, configMap: cfg.agentPolicyConfigMap})
+	}
+	// Settings have no mode: while their ConfigMap exists, its content always
+	// replaces the entry, because only the webhook may provide it.
+	for _, source := range []struct{ key, configMap string }{
+		{ociSettingsDataKey, cfg.ociSettingsConfigMap},
+		{clusterSettingsDataKey, cfg.clusterSettingsConfigMap},
+	} {
+		if source.configMap != "" {
+			sources = append(sources, initDataSource{
+				key: source.key, mode: injectionReplace, configMap: source.configMap, optional: true,
+			})
+		}
+	}
+	if err := watchInitDataEntries(context.Background(), logger, sources, &whPolicy.initDataEntries); err != nil {
+		fmt.Fprintf(os.Stderr, "error loading init-data entries: %s", err)
+		os.Exit(1)
 	}
 
 	// Create our mutator

@@ -229,8 +229,8 @@ func TestAnnotatePodMutatorCreatesInitDataForTargetRuntime(t *testing.T) {
 	}
 	whPolicy = &policy{
 		initDataRuntimeClasses: map[string]bool{"kata-qemu-snp": true, runtimeClass: true},
-		initDataEntries:        testPolicyEntries,
 	}
+	whPolicy.initDataEntries.Store(&testPolicyEntries)
 
 	result, err := annotatePodMutator(
 		context.Background(),
@@ -298,7 +298,8 @@ func TestAnnotatePodMutatorIgnoresUnlistedRuntime(t *testing.T) {
 					Containers:       []corev1.Container{{Name: "workload", Image: "example.com/workload"}},
 				},
 			}
-			whPolicy = &policy{initDataRuntimeClasses: tt.initDataRuntimeClasses, initDataEntries: testPolicyEntries}
+			whPolicy = &policy{initDataRuntimeClasses: tt.initDataRuntimeClasses}
+			whPolicy.initDataEntries.Store(&testPolicyEntries)
 
 			result, err := annotatePodMutator(
 				context.Background(),

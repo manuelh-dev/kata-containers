@@ -93,8 +93,8 @@ apply_settings_configmap() {
 	local key=$2
 	local file=$3
 
-	# Without a file, delete the ConfigMap so a previous deployment's
-	# settings cannot remain mounted.
+	# Without a file, delete the ConfigMap. The webhook injects no entry
+	# while the ConfigMap is absent.
 	if [[ -z "${file}" ]]; then
 		kubectl --namespace "${webhook_namespace}" delete configmap \
 			"${name}" --ignore-not-found
@@ -198,9 +198,6 @@ deploy_webhook() {
 	INITDATA_RUNTIME_CLASSES=$(IFS=','; echo "${initdata_runtime_class_list[*]}")
 	export INITDATA_RUNTIME_CLASSES_CEL="[${runtime_classes_cel}]"
 	export AGENT_POLICY_MODE="${agent_policy_mode}"
-	# An empty flag value tells the webhook that no settings file was given.
-	export WEBHOOK_OCI_SETTINGS_FILE=${oci_settings_file:+/etc/webhook/oci-settings/oci-settings.json}
-	export WEBHOOK_CLUSTER_SETTINGS_FILE=${cluster_settings_file:+/etc/webhook/cluster-settings/cluster-settings.json}
 	envsubst <"${script_dir}/deploy/initdata-webhook.yaml.tpl" |
 		kubectl apply -f -
 
