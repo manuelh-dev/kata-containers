@@ -20,9 +20,12 @@ import (
 	"kata-containers/csi-kata-directvolume/pkg/state"
 	"kata-containers/csi-kata-directvolume/pkg/utils"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"k8s.io/apimachinery/pkg/api/resource"
+	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
 	"k8s.io/klog/v2"
 	utilexec "k8s.io/utils/exec"
 )
@@ -36,8 +39,10 @@ const (
 type directVolume struct {
 	mutex sync.Mutex
 
-	config Config
-	state  state.State
+	config  Config
+	state   state.State
+	cri     sandboxLister
+	criConn *grpc.ClientConn
 }
 
 type Config struct {
@@ -51,11 +56,13 @@ type Config struct {
 	EnableAttach   bool
 	EnableTopology bool
 
-	StateDir       string
-	VolumeDevices  map[string]string
-	StoragePath    string
-	IsDirectVolume bool
-	safeMounter    *utils.SafeMountFormater
+	StateDir        string
+	VolumeDevices   map[string]string
+	StoragePath     string
+	IsDirectVolume  bool
+	RuntimeEndpoint string
+	KataRuntimeRoot string
+	safeMounter     *utils.SafeMountFormater
 
 	SpdkRPCTimeout time.Duration
 	SpdkRawPath    string
@@ -77,6 +84,14 @@ func NewDirectVolumeDriver(cfg Config) (*directVolume, error) {
 
 	if cfg.StoragePath == "" {
 		return nil, errors.New("no storage path provided")
+	}
+	if cfg.KataRuntimeRoot == "" {
+		cfg.KataRuntimeRoot = DefaultKataRuntimeRoot
+	}
+	if cfg.RuntimeEndpoint != "" {
+		if err := validateStatsConfig(cfg); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := utils.MakeFullPath(cfg.StoragePath); err != nil {
@@ -115,11 +130,22 @@ func NewDirectVolumeDriver(cfg Config) (*directVolume, error) {
 		config: cfg,
 		state:  s,
 	}
+	if cfg.RuntimeEndpoint != "" {
+		conn, err := grpc.NewClient(cfg.RuntimeEndpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil {
+			return nil, fmt.Errorf("create CRI client: %w", err)
+		}
+		dv.criConn = conn
+		dv.cri = runtimeapi.NewRuntimeServiceClient(conn)
+	}
 
 	return dv, nil
 }
 
 func (dv *directVolume) Run() error {
+	if dv.criConn != nil {
+		defer dv.criConn.Close()
+	}
 	s := NewNonBlockingGRPCServer()
 
 	// dv itself implements ControllerServer, NodeServer, and IdentityServer.

@@ -39,6 +39,8 @@ func main() {
 	flag.StringVar(&cfg.StateDir, "statedir", "/csi-persist-data", "directory for storing state information across driver restarts, volumes ")
 	flag.StringVar(&cfg.StoragePath, "storagepath", "", "storage path for storing the backend files on host")
 	flag.StringVar(&cfg.NodeID, "nodeid", "", "node id")
+	flag.StringVar(&cfg.RuntimeEndpoint, "runtime-endpoint", "", "CRI Unix socket endpoint for volume statistics; empty disables volume statistics")
+	flag.StringVar(&cfg.KataRuntimeRoot, "kata-runtime-root", directvolume.DefaultKataRuntimeRoot, "directory containing Kata sandbox management sockets")
 	flag.Var(&cfg.Capacity, "capacity", "Simulate storage capacity. The parameter is <kind>=<quantity> where <kind> is the value of a 'kind' storage class parameter and <quantity> is the total amount of bytes for that kind. The flag may be used multiple times to configure different kinds.")
 	flag.Int64Var(&cfg.MaxVolumeSize, "max-volume-size", 1024*1024*1024*1024, "maximum size of volumes in bytes (inclusive)")
 	flag.BoolVar(&cfg.EnableTopology, "enable-topology", true, "Enables PluginCapability_Service_VOLUME_ACCESSIBILITY_CONSTRAINTS capability.")

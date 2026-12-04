@@ -22,6 +22,37 @@ The driver can provision volumes based on direct block devices, eliminating the 
 
 [SPDK Usage Guide](docs/spdk-usage.md)
 
+## Volume statistics
+
+When `--runtime-endpoint` is set, the driver advertises `GET_VOLUME_STATS`
+and implements `NodeGetVolumeStats` using filesystem statistics from the guest.
+The node's Kata shim must support the direct-volume stats API, and the guest
+agent policy must permit `VolumeStatsRequest`.
+
+The driver reads the Pod UID already registered in `mountInfo.json` by
+`NodePublishVolume`. It queries CRI `ListPodSandbox` for the current ready
+sandbox, then requests stats from that sandbox's Kata management socket.
+No sandbox-ID file or `kata-ctl` invocation is needed.
+
+The deployment manifest enables this for containerd and the Rust runtime.
+It mounts `/run/containerd` at `/run/host-containerd`, and `/run/kata` at the
+same path inside the driver container. Both mounts are read-only and are
+exposed only to the driver, not its sidecars. Mounting the socket's parent
+directory allows reconnection after the runtime recreates its socket.
+Read-only mounts do not restrict the RPC methods available on these sockets;
+only deploy this configuration where the driver is trusted with runtime access.
+
+For a different CRI socket location, adjust the host path and
+`--runtime-endpoint` together. For the Go runtime, set `--kata-runtime-root`
+to `/run/vc/sbs` and change the sandbox-directory mount accordingly.
+Leaving `--runtime-endpoint` empty disables the stats capability and requires
+no access to CRI or shim sockets.
+
+Published paths identify the guest directly. A staged path can also be used
+when there is exactly one distinct publish target. An unpublished volume,
+multiple publish targets for a staged request, or multiple ready sandboxes
+produce an error rather than guessing which guest to query.
+
 ## Building the Binary
 
 If you want to build the driver yourself, you can do so with the following command from `csi-kata-directvolume` path:

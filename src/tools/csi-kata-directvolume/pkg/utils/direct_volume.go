@@ -35,6 +35,20 @@ type MountInfo struct {
 	Options []string `json:"options,omitempty"`
 }
 
+// GetMountInfo reads the metadata previously registered by this driver.
+func GetMountInfo(volumePath string) (MountInfo, error) {
+	volumeDir := filepath.Join(kataDirectVolumeRootPath, b64.URLEncoding.EncodeToString([]byte(volumePath)))
+	data, err := os.ReadFile(filepath.Join(volumeDir, mountInfoFileName))
+	if err != nil {
+		return MountInfo{}, fmt.Errorf("read direct volume metadata: %w", err)
+	}
+	var info MountInfo
+	if err := json.Unmarshal(data, &info); err != nil {
+		return MountInfo{}, fmt.Errorf("decode direct volume metadata: %w", err)
+	}
+	return info, nil
+}
+
 // Add writes the mount info of a direct volume into a filesystem path known to Kata Container.
 func Add(volumePath string, mountInfo string) error {
 	volumeDir := filepath.Join(kataDirectVolumeRootPath, b64.URLEncoding.EncodeToString([]byte(volumePath)))

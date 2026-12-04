@@ -98,6 +98,8 @@ spec:
             - --spdk-rawpath=$(RAW_DISKS)
             - --spdk-vhostpath=$(VHU_UDS_PATH)
             - --spdk-rpc-timeout=10s
+            - --runtime-endpoint=unix:///run/host-containerd/containerd.sock
+            - --kata-runtime-root=/run/kata
           env:
             - name: CSI_ENDPOINT
               value: unix:///csi/csi.sock
@@ -156,6 +158,14 @@ spec:
             # spdk socket
             - mountPath: /var/tmp
               name: spdk-dir
+            # Mount the parent directory so reconnects see a recreated socket.
+            # readOnly protects files; it does not restrict which RPCs can be sent.
+            - mountPath: /run/host-containerd
+              name: containerd-sockets
+              readOnly: true
+            - mountPath: /run/kata
+              name: kata-sandboxes
+              readOnly: true
 
         - name: liveness-probe
           volumeMounts:
@@ -218,5 +228,13 @@ spec:
             path: /var/tmp
             type: Directory
           name: spdk-dir
+        - hostPath:
+            path: /run/containerd
+            type: Directory
+          name: containerd-sockets
+        - hostPath:
+            path: /run/kata
+            type: DirectoryOrCreate
+          name: kata-sandboxes
 
 

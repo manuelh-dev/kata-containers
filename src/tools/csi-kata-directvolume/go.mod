@@ -17,6 +17,7 @@ require (
 	golang.org/x/sys v0.49.0
 	google.golang.org/grpc v1.83.2
 	k8s.io/apimachinery v0.28.2
+	k8s.io/cri-api v0.28.2
 	k8s.io/klog/v2 v2.110.1
 	k8s.io/mount-utils v0.28.2
 	k8s.io/utils v0.0.0-20231127182322-b307cd553661
