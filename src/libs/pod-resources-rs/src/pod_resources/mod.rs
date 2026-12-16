@@ -26,7 +26,6 @@ const SANDBOX_NAMESPACE_ANNOTATION: &str = "io.kubernetes.cri.sandbox-namespace"
 // CRI-O annotations (fallback)
 const CRIO_NAME_ANNOTATION: &str = "io.kubernetes.cri-o.KubeName";
 const CRIO_NAMESPACE_ANNOTATION: &str = "io.kubernetes.cri-o.Namespace";
-pub const DEFAULT_POD_RESOURCES_PATH: &str = "/var/lib/kubelet/pod-resources";
 pub const DEFAULT_POD_RESOURCES_TIMEOUT: Duration = Duration::from_secs(10);
 pub const CDI_K8S_PREFIX: &str = "cdi.k8s.io/";
 const MAX_RECV_MSG_SIZE: usize = 16 * 1024 * 1024; // 16MB
