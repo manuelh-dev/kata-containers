@@ -13,6 +13,8 @@ pub const CONTAINER: &str = "container";
 
 // SandboxID is the sandbox ID annotation
 pub const SANDBOX_ID_LABEL_KEY: &str = "io.kubernetes.cri.sandbox-id";
+// Carries the Kubernetes Pod UID for kubelet GetPod.
+pub const KUBERNETES_POD_UID_ANNOTATION: &str = "io.kubernetes.cri.sandbox-uid";
 // SandboxName is the name of the sandbox (pod)
 pub const SANDBOX_NAME_LABEL_KEY: &str = "io.kubernetes.cri.sandbox-name";
 // SandboxNamespace is the name of the namespace of the sandbox (pod)

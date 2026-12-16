@@ -11,5 +11,5 @@ pub mod pod_resources_api;
 pub mod pods_api;
 mod transport;
 
-/// Timeout for a kubelet gRPC request after connecting.
+/// Timeout used by kubelet gRPC calls.
 pub const KUBELET_API_TIMEOUT: Duration = Duration::from_secs(10);

@@ -54,6 +54,7 @@ common = { workspace = true }
 hypervisor = { workspace = true }
 kata-sys-util = { workspace = true }
 kata-types = { workspace = true }
+kubelet-api-rs = { workspace = true }
 logging = { workspace = true }
 persist = { workspace = true }
 resource = { workspace = true }

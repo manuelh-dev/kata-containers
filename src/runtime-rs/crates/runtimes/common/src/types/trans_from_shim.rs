@@ -68,8 +68,13 @@ fn dns_config_to_resolv_conf(dns_config: cri_api_v1::DNSConfig) -> Vec<String> {
 
 fn update_metadata_annotations(config: &mut cri_api_v1::PodSandboxConfig) {
     if let Some(metadata) = config.metadata.as_ref() {
-        // Pod Resources and remote hypervisors consume the same identity
-        // annotations that the task API receives in its OCI spec.
+        // Match the identity annotations that the task API receives in its OCI spec.
+        if !metadata.uid.is_empty() {
+            config.annotations.insert(
+                cri_containerd::KUBERNETES_POD_UID_ANNOTATION.to_string(),
+                metadata.uid.clone(),
+            );
+        }
         if !metadata.name.is_empty() {
             config.annotations.insert(
                 cri_containerd::SANDBOX_NAME_LABEL_KEY.to_string(),
@@ -157,6 +162,7 @@ impl TryFrom<sandbox_api::CreateSandboxRequest> for SandboxRequest {
             },
             shm_size: DEFAULT_SHM_SIZE,
             config_path: None,
+            pod_snapshot: None,
         })))
     }
 }
@@ -454,6 +460,7 @@ mod tests {
             metadata: protobuf::MessageField::some(cri_api_v1::PodSandboxMetadata {
                 name: "gpu-workload".to_string(),
                 namespace: "gpu-tests".to_string(),
+                uid: "gpu-pod-uid".to_string(),
                 ..Default::default()
             }),
             annotations: HashMap::from([("custom".to_string(), "preserved".to_string())]),
@@ -468,6 +475,10 @@ mod tests {
             sandbox.annotations[cri_containerd::SANDBOX_NAMESPACE_LABEL_KEY],
             "gpu-tests"
         );
+        assert_eq!(
+            sandbox.annotations[cri_containerd::KUBERNETES_POD_UID_ANNOTATION],
+            "gpu-pod-uid"
+        );
         assert_eq!(sandbox.annotations["custom"], "preserved");
         assert_eq!(sandbox.state.annotations, sandbox.annotations);
     }
@@ -478,6 +489,7 @@ mod tests {
             metadata: protobuf::MessageField::some(cri_api_v1::PodSandboxMetadata {
                 name: "actual-pod".to_string(),
                 namespace: "actual-namespace".to_string(),
+                uid: "actual-pod-uid".to_string(),
                 ..Default::default()
             }),
             annotations: HashMap::from([
@@ -488,6 +500,10 @@ mod tests {
                 (
                     cri_containerd::SANDBOX_NAMESPACE_LABEL_KEY.to_string(),
                     "wrong-namespace".to_string(),
+                ),
+                (
+                    cri_containerd::KUBERNETES_POD_UID_ANNOTATION.to_string(),
+                    "wrong-pod-uid".to_string(),
                 ),
             ]),
             ..Default::default()
@@ -500,6 +516,10 @@ mod tests {
         assert_eq!(
             sandbox.annotations[cri_containerd::SANDBOX_NAMESPACE_LABEL_KEY],
             "actual-namespace"
+        );
+        assert_eq!(
+            sandbox.annotations[cri_containerd::KUBERNETES_POD_UID_ANNOTATION],
+            "actual-pod-uid"
         );
         assert_eq!(sandbox.state.annotations, sandbox.annotations);
     }

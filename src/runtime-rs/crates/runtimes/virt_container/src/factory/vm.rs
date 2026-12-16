@@ -178,6 +178,7 @@ impl TemplateVm {
             },
             shm_size: 0,
             config_path: None,
+            pod_snapshot: None,
         }
     }
 

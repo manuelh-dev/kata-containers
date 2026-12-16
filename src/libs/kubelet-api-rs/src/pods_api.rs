@@ -177,11 +177,11 @@ impl PodSnapshot {
 /// Device assignments are reported only when present in the returned Pod status.
 pub async fn get_pod_snapshot(socket_path: &str, pod_uid: &str) -> Result<PodSnapshot> {
     ensure!(!pod_uid.is_empty(), "GetPod requires a Kubernetes Pod UID");
-    let channel = create_grpc_channel(socket_path)
-        .await
-        .context("connect to kubelet Pods API")?;
-    let mut client = Grpc::new(channel).max_decoding_message_size(MAX_RECV_MSG_SIZE);
     timeout(KUBELET_API_TIMEOUT, async {
+        let channel = create_grpc_channel(socket_path)
+            .await
+            .context("connect to kubelet Pods API")?;
+        let mut client = Grpc::new(channel).max_decoding_message_size(MAX_RECV_MSG_SIZE);
         client
             .ready()
             .await

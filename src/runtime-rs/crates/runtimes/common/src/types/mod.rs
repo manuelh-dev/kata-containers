@@ -14,6 +14,7 @@ use std::{
     collections::{hash_map::RandomState, HashMap},
     fmt,
     path::PathBuf,
+    sync::Arc,
 };
 
 use crate::SandboxNetworkEnv;
@@ -21,6 +22,7 @@ use crate::SandboxNetworkEnv;
 use anyhow::{Context, Result};
 use kata_sys_util::validate;
 use kata_types::mount::Mount;
+use kubelet_api_rs::pods_api::PodSnapshot;
 use oci_spec::runtime as oci;
 use strum::Display;
 
@@ -191,6 +193,8 @@ pub struct SandboxConfig {
     /// the same hypervisor, rootless settings and sandbox bind mounts.
     /// `None` until the configuration is loaded.
     pub config_path: Option<PathBuf>,
+    /// Pod metadata fetched once during sandbox initialization.
+    pub pod_snapshot: Option<Arc<PodSnapshot>>,
 }
 
 #[derive(Clone, Debug)]

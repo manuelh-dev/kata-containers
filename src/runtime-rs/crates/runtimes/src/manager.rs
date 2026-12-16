@@ -26,6 +26,7 @@ use kata_sys_util::{
     mount::get_mount_path, netns::remove_netns, spec::load_oci_spec, validate::verify_id,
 };
 use kata_types::{
+    annotations::cri_containerd::KUBERNETES_POD_UID_ANNOTATION,
     config::{
         default::DEFAULT_GUEST_DNS_FILE,
         hypervisor::{RootlessUser, SecurityInfo},
@@ -35,6 +36,7 @@ use kata_types::{
     prefix_with_rootless_dir,
     rootless::{is_rootless, rootless_dir, set_rootless},
 };
+use kubelet_api_rs::pods_api::{get_pod_snapshot, PodSnapshot};
 #[cfg(feature = "linux")]
 use linux_container::LinuxContainer;
 use logging::FILTER_RULE;
@@ -72,6 +74,27 @@ use wasm_container::WasmContainer;
 use crate::{shim_mgmt::server::MgmtServer, tracer::KataTracer};
 
 const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
+const PODS_API_SOCKET: &str = "/var/lib/kubelet/pods-api/pods-api.sock";
+
+async fn fetch_pod_snapshot(
+    socket_path: &str,
+    annotations: &HashMap<String, String>,
+) -> Option<Arc<PodSnapshot>> {
+    let uid = annotations
+        .get(KUBERNETES_POD_UID_ANNOTATION)
+        .filter(|uid| !uid.is_empty())?;
+
+    match get_pod_snapshot(socket_path, uid).await {
+        Ok(snapshot) => {
+            debug!(sl!(), "fetched kubelet Pod snapshot for {uid}");
+            Some(Arc::new(snapshot))
+        }
+        Err(err) => {
+            warn!(sl!(), "failed to fetch kubelet Pod snapshot: {err:#}");
+            None
+        }
+    }
+}
 
 fn convert_string_to_slog_level(string_level: &str) -> slog::Level {
     match string_level {
@@ -168,6 +191,10 @@ impl RuntimeHandlerManagerInner {
         // The namespace already exists. Hold it across config loading so a
         // failure here still removes it.
         let created_netns = CreatedNetnsGuard::new(&sandbox_config.network_env);
+        if Path::new(PODS_API_SOCKET).exists() {
+            sandbox_config.pod_snapshot =
+                fetch_pod_snapshot(PODS_API_SOCKET, &sandbox_config.annotations).await;
+        }
         let (mut config, config_path) =
             load_config_with_path(&sandbox_config.annotations, options).context("load config")?;
         sandbox_config.config_path = Some(config_path);
@@ -687,6 +714,7 @@ impl RuntimeHandlerManager {
             state: state.clone(),
             shm_size,
             config_path: None,
+            pod_snapshot: None,
         };
 
         inner.try_init(sandbox_config, Some(spec), options).await
