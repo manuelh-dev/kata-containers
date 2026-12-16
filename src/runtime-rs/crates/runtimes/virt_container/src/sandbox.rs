@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+use crate::cdi::{device_node_host_path, get_pod_cdi_devices, handle_cdi_devices};
 use crate::health_check::HealthCheck;
 use crate::oom::CrioOomNotifier;
 use agent::kata::KataAgent;
@@ -69,7 +70,6 @@ use kata_types::initdata::{calculate_initdata_digest, ProtectedPlatform};
 use kata_types::rootless::is_rootless;
 use oci_spec::runtime as oci;
 use persist::{self, sandbox_persist::Persist};
-use pod_resources_rs::handle_cdi_devices;
 use protobuf::SpecialFields;
 use resource::coco_data::initdata::{
     kata_shared_init_data_path, remove_initdata_dir, InitDataConfig, KATA_INIT_DATA_IMAGE,
@@ -762,20 +762,13 @@ impl VirtSandbox {
                 annotations.get("io.kubernetes.cri.sandbox-namespace")
             );
 
-            let cdi_devices = pod_resources_rs::pod_resources::get_pod_cdi_devices(
-                pod_resource_socket,
-                annotations,
-            )
-            .await
-            .context("failed to query Pod Resources CDI devices")?;
+            let cdi_devices = get_pod_cdi_devices(pod_resource_socket, annotations)
+                .await
+                .context("failed to query Pod Resources CDI devices")?;
             info!(sl!(), "pod cdi devices: {:?}", cdi_devices);
 
             let device_nodes = handle_cdi_devices(&cdi_devices).await?;
-            paths.extend(
-                device_nodes
-                    .iter()
-                    .filter_map(pod_resources_rs::device_node_host_path),
-            );
+            paths.extend(device_nodes.iter().filter_map(device_node_host_path));
         }
 
         paths.extend(oci_spec_vfio_device_paths());

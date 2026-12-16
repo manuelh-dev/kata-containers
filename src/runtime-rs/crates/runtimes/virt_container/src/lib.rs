@@ -14,6 +14,7 @@ logging::logger_with_subsystem!(sl, "virt-container");
 /// UnknownExitStatus constant.
 pub(crate) const UNKNOWN_EXIT_STATUS: i32 = 255;
 
+mod cdi;
 mod container_manager;
 mod envd;
 pub mod factory;
