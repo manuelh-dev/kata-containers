@@ -1721,17 +1721,29 @@ fn generate_kubelet_root_drop_in(
     };
 
     let mut settings = Vec::new();
+    let is_rust_shim = utils::is_rust_shim(shim);
 
-    // runtime-rs matches those volumes by path shape
-    // (kata_types::k8s::is_special_dir) rather than against the kubelet root, so
-    // it has no such setting. It does read the socket below.
-    if !utils::is_rust_shim(shim) {
+    // runtime-rs recognizes kubelet volume paths by shape.
+    if !is_rust_shim {
         settings.push(format!(r#"kubelet_root_dir = "{kubelet_root_dir}""#));
     }
 
-    let base_sock = read_base_pod_resource_api_sock(config, shim)?;
-    if let Some(sock) = relocate_under_kubelet_root(&base_sock, kubelet_root_dir) {
-        settings.push(format!(r#"pod_resource_api_sock = "{sock}""#));
+    let original_config_dir =
+        utils::get_kata_containers_original_config_path(shim, &config.dest_dir);
+    let original_config_file = format!("{original_config_dir}/configuration-{shim}.toml");
+    let config_path = Path::new(&original_config_file);
+
+    for key in ["pod_resource_api_sock"]
+        .into_iter()
+        .chain(is_rust_shim.then_some("pods_api_sock"))
+    {
+        let base_sock =
+            toml_utils::get_toml_value(config_path, &format!("runtime.{key}")).unwrap_or_default();
+        if let Some(sock) =
+            relocate_under_kubelet_root(base_sock.trim_matches('"'), kubelet_root_dir)
+        {
+            settings.push(format!("{key} = {}", Value::from(sock)));
+        }
     }
 
     if settings.is_empty() {
@@ -1750,22 +1762,6 @@ fn relocate_under_kubelet_root(path: &str, kubelet_root_dir: &str) -> Option<Str
     let relative = path.strip_prefix(&format!("{DEFAULT_KUBELET_ROOT_DIR}/"))?;
 
     Some(format!("{kubelet_root_dir}/{relative}"))
-}
-
-fn read_base_pod_resource_api_sock(config: &Config, shim: &str) -> Result<String> {
-    let original_config_dir =
-        utils::get_kata_containers_original_config_path(shim, &config.dest_dir);
-    let original_config_file = format!("{original_config_dir}/configuration-{shim}.toml");
-    let config_path = Path::new(&original_config_file);
-
-    if !config_path.exists() {
-        return Ok(String::new());
-    }
-
-    let sock = toml_utils::get_toml_value(config_path, "runtime.pod_resource_api_sock")
-        .unwrap_or_default();
-
-    Ok(sock.trim_matches('"').to_string())
 }
 
 /// Generate drop-in content for debug configuration.
@@ -3200,6 +3196,47 @@ image = "/opt/kata/share/kata-containers/kata-containers-mariner.img"
             drop_in.contains("kubelet_root_dir"),
             also_names_the_root_dir
         );
+    }
+
+    #[rstest]
+    #[case::k0s(
+        "k0s",
+        "/var/lib/kubelet/pods-api/pods-api.sock",
+        Some("/var/lib/k0s/kubelet/pods-api/pods-api.sock")
+    )]
+    #[case::microk8s(
+        "microk8s",
+        "/var/lib/kubelet/pods-api/pods-api.sock",
+        Some("/var/snap/microk8s/common/var/lib/kubelet/pods-api/pods-api.sock")
+    )]
+    #[case::disabled("k0s", "", None)]
+    #[case::custom_path("k0s", "/run/kubelet/pods-api/pods-api.sock", None)]
+    #[case::vanilla("k8s", "/var/lib/kubelet/pods-api/pods-api.sock", None)]
+    fn the_pods_api_socket_follows_the_kubelet_root(
+        #[case] distribution: &str,
+        #[case] base_socket: &str,
+        #[case] expected: Option<&str>,
+    ) {
+        let shim = "qemu-runtime-rs";
+        let tmpdir = tempfile::tempdir().unwrap();
+        let mut config = kernel_params_config();
+        config.dest_dir = tmpdir.path().to_str().unwrap().to_string();
+
+        let shipped_dir = utils::get_kata_containers_original_config_path(shim, &config.dest_dir);
+        fs::create_dir_all(&shipped_dir).unwrap();
+        fs::write(
+            format!("{shipped_dir}/configuration-{shim}.toml"),
+            format!("[runtime]\npods_api_sock = {}\n", Value::from(base_socket)),
+        )
+        .unwrap();
+
+        let drop_in = generate_kubelet_root_drop_in(&config, shim, Some(distribution)).unwrap();
+        match expected {
+            Some(socket) => {
+                assert!(drop_in.contains(&format!("pods_api_sock = {}", Value::from(socket))))
+            }
+            None => assert!(drop_in.is_empty(), "{drop_in}"),
+        }
     }
 
     /// Left behind, the 4.1 file would keep pointing a microk8s or vanilla node
