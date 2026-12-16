@@ -1,15 +1,14 @@
 [package]
 edition = { workspace = true }
 license = { workspace = true }
-name = "pod-resources-rs"
+name = "kubelet-api-rs"
 version = "0.1.0"
 
 [dependencies]
 anyhow = { workspace = true }
 hyper-util = { features = ["tokio"], version = "0.1" }
-tokio = { workspace = true }
-tower = "0.5"
-# gRPC dependencies for kubelet pod-resources API
 prost = "0.14"
+tokio = { workspace = true }
 tonic = "0.14"
 tonic-prost = "0.14"
+tower = "0.5"

@@ -9,9 +9,9 @@ members = [
   # libs
   "src/libs/kata-sys-util",
   "src/libs/kata-types",
+  "src/libs/kubelet-api-rs",
   "src/libs/logging",
   "src/libs/mem-agent",
-  "src/libs/pod-resources-rs",
   "src/libs/protocols",
   "src/libs/runtime-spec",
   "src/libs/safe-path",
@@ -132,10 +132,10 @@ wasm_container = { path = "src/runtime-rs/crates/runtimes/wasm_container" }
 # Local dependencies from `src/lib`
 kata-sys-util = { path = "src/libs/kata-sys-util" }
 kata-types = { features = ["safe-path"], path = "src/libs/kata-types" }
+kubelet-api-rs = { path = "src/libs/kubelet-api-rs" }
 logging = { path = "src/libs/logging" }
 mem-agent = { path = "src/libs/mem-agent" }
 pcilibs-rs = "0.2.1"
-pod-resources-rs = { path = "src/libs/pod-resources-rs" }
 protocols = { features = ["async"], path = "src/libs/protocols" }
 runtime-spec = { path = "src/libs/runtime-spec" }
 safe-path = { path = "src/libs/safe-path" }

@@ -3822,6 +3822,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "kubelet-api-rs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hyper-util",
+ "prost 0.14.3",
+ "tokio",
+ "tonic 0.14.6",
+ "tonic-prost",
+ "tower 0.5.3",
+]
+
+[[package]]
 name = "kvm-bindings"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5217,19 +5230,6 @@ name = "plain"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
-
-[[package]]
-name = "pod-resources-rs"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "hyper-util",
- "prost 0.14.3",
- "tokio",
- "tonic 0.14.6",
- "tonic-prost",
- "tower 0.5.3",
-]
 
 [[package]]
 name = "polling"
@@ -8493,12 +8493,12 @@ dependencies = [
  "hypervisor",
  "kata-sys-util",
  "kata-types",
+ "kubelet-api-rs",
  "libc",
  "logging",
  "nix 0.31.3",
  "oci-spec 0.10.0",
  "persist",
- "pod-resources-rs",
  "protobuf",
  "resource",
  "rstest",

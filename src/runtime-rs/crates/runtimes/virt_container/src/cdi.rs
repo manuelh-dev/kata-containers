@@ -10,7 +10,7 @@ use cdi::cache::{new_cache, with_auto_refresh, CdiOption};
 use cdi::spec_dirs::with_spec_dirs;
 use cdi::specs::config::DeviceNode;
 use container_device_interface as cdi;
-use pod_resources_rs::pod_resources::get_pod_resources;
+use kubelet_api_rs::pod_resources_api::get_pod_resources;
 use serde::Deserialize;
 
 /// DEFAULT_DYNAMIC_CDI_SPEC_PATH is the default directory for dynamic CDI Specs,
