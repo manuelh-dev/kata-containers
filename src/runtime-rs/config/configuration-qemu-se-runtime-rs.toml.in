@@ -561,6 +561,9 @@ create_container_timeout = @DEFCREATECONTAINERTIMEOUT@
 cdh_api_timeout_ms = 50000
 
 [runtime]
+# Unix socket for the kubelet Pods API. Leave empty to disable the lookup.
+# The default kubelet location is /var/lib/kubelet/pods-api/pods-api.sock.
+pods_api_sock = ""
 # If enabled, the runtime will log additional debug messages to the
 # system log
 # (default: disabled)

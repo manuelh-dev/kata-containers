@@ -167,6 +167,7 @@ configuration-file option** in the Go runtime.
 | `shared_mounts` | Declarations of mounts shared between containers in a sandbox. |
 | `use_passfd_io` | Use file-descriptor passthrough for container process I/O. |
 | `passfd_listener_port` | Port used by the fd-passthrough I/O feature. |
+| `pods_api_sock` | Unix socket for the kubelet Pods API. The empty default disables the lookup. See [Kubelet Pods API socket](how-to/how-to-set-sandbox-config-kata.md#kubelet-pods-api-socket). |
 
 !!! note "Component selection is `runtime-rs` only"
     The `name` / `hypervisor_name` / `agent_name` selection mechanism is

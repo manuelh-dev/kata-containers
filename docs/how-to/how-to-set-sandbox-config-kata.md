@@ -33,6 +33,21 @@ There are several kinds of Kata configurations and they are listed below.
 | `io.katacontainers.config.runtime.create_container_timeout` | `uint64` | the timeout for create a container in `seconds`, default is `60` |
 | `io.katacontainers.config.runtime.experimental_force_guest_pull` | `boolean` | forces the runtime to pull the image in the guest VM, default is `false`. This is an experimental feature and might be removed in the future. |
 
+#### Kubelet Pods API socket
+
+On a Kubernetes node with the kubelet Pods API enabled, set
+`pods_api_sock` in the runtime-rs configuration or a `config.d` drop-in.
+Use the socket under the kubelet's configured root directory.
+
+```toml
+[runtime]
+pods_api_sock = "/var/lib/kubelet/pods-api/pods-api.sock"
+```
+
+The empty default disables the lookup. When enabled and a Kubernetes Pod UID
+is available, Kata fetches a Pod snapshot during sandbox initialization.
+If the kubelet cannot return the snapshot, sandbox initialization continues.
+
 ### Agent Options
 
 | Key | Value Type | Comments |

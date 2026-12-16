@@ -235,6 +235,10 @@ pub struct Runtime {
     ///              based cold plug.
     #[serde(default)]
     pub pod_resource_api_sock: String,
+
+    /// Unix socket for kubelet's Pods API. An empty value disables the lookup.
+    #[serde(default)]
+    pub pods_api_sock: String,
 }
 
 fn default_passfd_listener_port() -> u32 {

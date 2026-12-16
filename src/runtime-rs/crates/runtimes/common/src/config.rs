@@ -36,6 +36,11 @@ pub fn load_config_with_path(
     load_config_from(an, &config_path)
 }
 
+/// Load the selected configuration file and its drop-ins before applying annotations.
+pub fn load_base_config(option: &Option<Vec<u8>>) -> Result<(TomlConfig, PathBuf)> {
+    load_base_config_from(requested_config_path(option)?)
+}
+
 /// Configuration file requested by the environment or the shimv2 options. An
 /// empty path selects the first existing default configuration file.
 fn requested_config_path(option: &Option<Vec<u8>>) -> Result<String> {
@@ -79,24 +84,35 @@ pub fn load_config_from<P: AsRef<Path> + std::fmt::Debug>(
     an: &HashMap<String, String>,
     config_path: P,
 ) -> Result<(TomlConfig, PathBuf)> {
-    let annotation = Annotation::new(an.clone());
-    // Clone a logger from global logger to ensure the logs in this function get flushed when drop
-    let logger = slog::Logger::clone(&slog_scope::logger());
+    let (mut config, loaded_path) = load_base_config_from(config_path)?;
+    apply_config_annotations(&mut config, an)?;
+    Ok((config, loaded_path))
+}
 
+fn load_base_config_from<P: AsRef<Path> + std::fmt::Debug>(
+    config_path: P,
+) -> Result<(TomlConfig, PathBuf)> {
+    let logger = slog_scope::logger();
     info!(logger, "get config path {:?}", &config_path);
-    let (mut toml_config, loaded_path) =
-        TomlConfig::load_from_file(&config_path).context(format!(
+    TomlConfig::load_from_file(config_path).with_context(|| {
+        format!(
             "load TOML config failed (tried {:?})",
             TomlConfig::get_default_config_file_list()
-        ))?;
-    annotation.update_config_by_annotation(&mut toml_config)?;
-    update_agent_kernel_params(&mut toml_config)?;
+        )
+    })
+}
 
-    // validate configuration and return the error
-    toml_config.validate()?;
+/// Apply annotation overrides and validate the resulting configuration.
+pub fn apply_config_annotations(
+    config: &mut TomlConfig,
+    an: &HashMap<String, String>,
+) -> Result<()> {
+    Annotation::new(an.clone()).update_config_by_annotation(config)?;
+    update_agent_kernel_params(config)?;
+    config.validate()?;
 
-    info!(logger, "get config content {:?}", &toml_config);
-    Ok((toml_config, loaded_path))
+    info!(slog_scope::logger(), "get config content {:?}", config);
+    Ok(())
 }
 
 fn is_shipped_kata_config_path(config_path: &str) -> bool {

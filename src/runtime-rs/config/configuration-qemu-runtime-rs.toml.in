@@ -679,6 +679,9 @@ compact_threshold = 1024
 compact_force_times = 9223372036854775807
 
 [runtime]
+# Unix socket for the kubelet Pods API. Leave empty to disable the lookup.
+# The default kubelet location is /var/lib/kubelet/pods-api/pods-api.sock.
+pods_api_sock = ""
 # If enabled, the runtime will log additional debug messages to the
 # system log
 # (default: disabled)

@@ -6,7 +6,7 @@
 
 use anyhow::{anyhow, Context, Result};
 use common::{
-    config::{load_config, load_config_from, load_config_with_path},
+    config::{apply_config_annotations, load_base_config, load_config, load_config_from},
     message::{Action, Message},
     types::{
         ContainerProcess, PlatformInfo, ProcessType, SandboxConfig, SandboxRequest,
@@ -74,7 +74,6 @@ use wasm_container::WasmContainer;
 use crate::{shim_mgmt::server::MgmtServer, tracer::KataTracer};
 
 const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
-const PODS_API_SOCKET: &str = "/var/lib/kubelet/pods-api/pods-api.sock";
 
 async fn fetch_pod_snapshot(
     socket_path: &str,
@@ -191,12 +190,14 @@ impl RuntimeHandlerManagerInner {
         // The namespace already exists. Hold it across config loading so a
         // failure here still removes it.
         let created_netns = CreatedNetnsGuard::new(&sandbox_config.network_env);
-        if Path::new(PODS_API_SOCKET).exists() {
+        let (mut config, config_path) = load_base_config(options).context("load config")?;
+        let socket_path = &config.runtime.pods_api_sock;
+        if !socket_path.is_empty() {
             sandbox_config.pod_snapshot =
-                fetch_pod_snapshot(PODS_API_SOCKET, &sandbox_config.annotations).await;
+                fetch_pod_snapshot(socket_path, &sandbox_config.annotations).await;
         }
-        let (mut config, config_path) =
-            load_config_with_path(&sandbox_config.annotations, options).context("load config")?;
+        apply_config_annotations(&mut config, &sandbox_config.annotations)
+            .context("load config")?;
         sandbox_config.config_path = Some(config_path);
 
         // Computed before the hypervisor config is borrowed: it only reads
@@ -1987,7 +1988,8 @@ mod tests {
         let options = Some(options.write_to_bytes().unwrap());
 
         init_runtime_handlers().unwrap();
-        let (_, loaded_path) = load_config_with_path(&HashMap::new(), &options).unwrap();
+        let (mut config, loaded_path) = load_base_config(&options).unwrap();
+        apply_config_annotations(&mut config, &HashMap::new()).unwrap();
         assert_eq!(loaded_path, std::fs::canonicalize(&path).unwrap());
 
         // The shim `delete` subcommand gets no shimv2 options, only the path

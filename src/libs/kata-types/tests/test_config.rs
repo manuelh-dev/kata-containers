@@ -29,6 +29,29 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn test_pods_api_sock_defaults_to_empty_and_accepts_drop_ins() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("configuration.toml");
+        fs::write(&config_path, "[runtime]\n").unwrap();
+        let (config, _) = TomlConfig::load_raw_from_file(&config_path).unwrap();
+        assert!(config.runtime.pods_api_sock.is_empty());
+
+        let drop_in_dir = dir.path().join("config.d");
+        fs::create_dir(&drop_in_dir).unwrap();
+        fs::write(
+            drop_in_dir.join("10-pods-api.toml"),
+            "[runtime]\npods_api_sock = '/custom/kubelet/pods-api/pods-api.sock'\n",
+        )
+        .unwrap();
+
+        let (config, _) = TomlConfig::load_raw_from_file(config_path).unwrap();
+        assert_eq!(
+            config.runtime.pods_api_sock,
+            "/custom/kubelet/pods-api/pods-api.sock"
+        );
+    }
+
+    #[test]
     fn test_factory_template_pool_config() {
         QemuConfig::new().register();
         let legacy = concat!(
