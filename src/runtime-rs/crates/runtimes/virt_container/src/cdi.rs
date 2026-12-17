@@ -10,7 +10,7 @@ use cdi::cache::{new_cache, with_auto_refresh, CdiOption};
 use cdi::spec_dirs::with_spec_dirs;
 use cdi::specs::config::DeviceNode;
 use container_device_interface as cdi;
-use kubelet_api_rs::pod_resources_api::get_pod_resources;
+use kubelet_api_rs::{pod_resources_api::get_pod_resources, pods_api::PodSnapshot};
 use serde::Deserialize;
 
 /// DEFAULT_DYNAMIC_CDI_SPEC_PATH is the default directory for dynamic CDI Specs,
@@ -134,22 +134,34 @@ pub(crate) async fn get_pod_cdi_devices(
 
     let pod_resources = get_pod_resources(socket, pod_namespace, pod_name).await?;
 
-    // Format device specifications
-    let format_cdi_device_ids = |resource_name: &str, device_ids: &[String]| -> Vec<String> {
-        device_ids
-            .iter()
-            .map(|id| format!("{}={}", resource_name, id))
-            .collect()
-    };
-
-    // Collect all device specifications from all containers
     let mut devices = Vec::new();
     for container in &pod_resources.containers {
         for device in &container.devices {
-            let cdi_devices = format_cdi_device_ids(&device.resource_name, &device.device_ids);
-            devices.extend(cdi_devices);
+            devices.extend(cdi_device_names(&device.resource_name, &device.device_ids));
         }
     }
 
     Ok(devices)
+}
+
+pub(crate) fn snapshot_cdi_devices(snapshot: &PodSnapshot) -> Option<Vec<String>> {
+    Some(
+        snapshot
+            .device_plugin_allocations()?
+            .iter()
+            .flat_map(|container| &container.allocations)
+            .flat_map(|allocation| {
+                cdi_device_names(&allocation.resource_name, &allocation.device_ids)
+            })
+            .collect(),
+    )
+}
+
+fn cdi_device_names<'a>(
+    resource_name: &'a str,
+    device_ids: &'a [String],
+) -> impl Iterator<Item = String> + 'a {
+    device_ids
+        .iter()
+        .map(move |id| format!("{resource_name}={id}"))
 }

@@ -4,7 +4,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-use crate::cdi::{device_node_host_path, get_pod_cdi_devices, handle_cdi_devices};
+use crate::cdi::{
+    device_node_host_path, get_pod_cdi_devices, handle_cdi_devices, snapshot_cdi_devices,
+};
 use crate::health_check::HealthCheck;
 use crate::oom::CrioOomNotifier;
 use agent::kata::KataAgent;
@@ -60,6 +62,7 @@ use kata_sys_util::hooks::HookStates;
 use kata_sys_util::netns::{is_pinned_netns, is_proc_pid_netns, pin_netns, remove_netns};
 use kata_sys_util::protection::{available_guest_protection, GuestProtection};
 use kata_sys_util::spec::load_oci_spec;
+use kata_types::annotations::cri_containerd::KUBERNETES_POD_UID_ANNOTATION;
 use kata_types::capabilities::CapabilityBits;
 use kata_types::config::hypervisor::Hypervisor as HypervisorConfig;
 #[cfg(has_cloud_hypervisor)]
@@ -742,32 +745,38 @@ impl VirtSandbox {
         // Collect the VFIO device nodes to cold-plug from two sources so that Kubernetes, docker,
         // and nerdctl are handled by the same path:
         //
-        //   1. Kubernetes: the kubelet PodResources API enumerates the CDI devices allocated to the
-        //      pod.
+        //   1. Kubernetes: the kubelet Pods or PodResources API supplies device assignments.
         //   2. Docker/nerdctl: the CDI runtime applies the device's containerEdits directly to the
         //      OCI spec, so the VFIO nodes show up in linux.devices (e.g. /dev/vfio/devices/vfio0).
         let mut paths: Vec<String> = Vec::new();
 
         let pod_resource_socket = &config.runtime.pod_resource_api_sock;
-        info!(
-            sl!(),
-            "sandbox pod_resource_socket: {:?}", pod_resource_socket
-        );
-        if !pod_resource_socket.is_empty() && Path::new(pod_resource_socket).exists() {
-            let annotations = &sandbox_config.annotations;
-            debug!(
-                sl!(),
-                "cold-plug: sandbox-name={:?} sandbox-namespace={:?}",
-                annotations.get("io.kubernetes.cri.sandbox-name"),
-                annotations.get("io.kubernetes.cri.sandbox-namespace")
-            );
-
-            let cdi_devices = get_pod_cdi_devices(pod_resource_socket, annotations)
+        let cdi_devices = if let Some(devices) = sandbox_config
+            .pod_snapshot
+            .as_deref()
+            .and_then(snapshot_cdi_devices)
+        {
+            Some(("Pods API", devices))
+        } else if !pod_resource_socket.is_empty() && Path::new(pod_resource_socket).exists() {
+            let devices = get_pod_cdi_devices(pod_resource_socket, &sandbox_config.annotations)
                 .await
                 .context("failed to query Pod Resources CDI devices")?;
-            info!(sl!(), "pod cdi devices: {:?}", cdi_devices);
+            Some(("PodResources API", devices))
+        } else {
+            None
+        };
 
-            let device_nodes = handle_cdi_devices(&cdi_devices).await?;
+        if let Some((api, devices)) = cdi_devices {
+            let device_nodes = handle_cdi_devices(&devices).await?;
+            let pod_uid = sandbox_config
+                .annotations
+                .get(KUBERNETES_POD_UID_ANNOTATION);
+            info!(
+                sl!(), "cold-plug: resolved CDI devices using kubelet {api}";
+                "pod_uid" => pod_uid.map(String::as_str).unwrap_or_default(),
+                "sandbox_id" => sandbox_config.sandbox_id.as_str(),
+                "device_count" => devices.len(),
+            );
             paths.extend(device_nodes.iter().filter_map(device_node_host_path));
         }
 

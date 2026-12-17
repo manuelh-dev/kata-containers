@@ -84,10 +84,7 @@ async fn fetch_pod_snapshot(
         .filter(|uid| !uid.is_empty())?;
 
     match get_pod_snapshot(socket_path, uid).await {
-        Ok(snapshot) => {
-            debug!(sl!(), "fetched kubelet Pod snapshot for {uid}");
-            Some(Arc::new(snapshot))
-        }
+        Ok(snapshot) => Some(Arc::new(snapshot)),
         Err(err) => {
             warn!(sl!(), "failed to fetch kubelet Pod snapshot: {err:#}");
             None

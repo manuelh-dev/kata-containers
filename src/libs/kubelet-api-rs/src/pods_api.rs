@@ -5,7 +5,10 @@
 
 //! Client for the kubelet Pods API.
 
-use std::{collections::HashMap, fmt};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+};
 
 use anyhow::{ensure, Context, Result};
 use prost::{bytes::Bytes, Message};
@@ -23,6 +26,7 @@ pub struct PodSnapshot {
     pub uid: String,
     pub hypervisor_annotations: Vec<(String, String)>,
     pub container_devices: Vec<ContainerDevices>,
+    complete_device_plugin_allocations: bool,
 }
 
 impl fmt::Debug for PodSnapshot {
@@ -70,6 +74,8 @@ struct GetPodResponse {
 struct Pod {
     #[prost(message, optional, tag = "1")]
     metadata: Option<PodMetadata>,
+    #[prost(message, optional, tag = "2")]
+    spec: Option<PodSpec>,
     #[prost(message, optional, tag = "3")]
     status: Option<PodStatus>,
 }
@@ -83,11 +89,47 @@ struct PodMetadata {
 }
 
 #[derive(Clone, PartialEq, Message)]
+struct PodSpec {
+    #[prost(message, repeated, tag = "2")]
+    containers: Vec<ContainerSpec>,
+    #[prost(message, repeated, tag = "20")]
+    init_containers: Vec<ContainerSpec>,
+    // Only the presence of a DRA ResourceClaim matters for device-plugin discovery.
+    #[prost(bytes = "bytes", repeated, tag = "39")]
+    resource_claims: Vec<Bytes>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct ContainerSpec {
+    #[prost(string, tag = "1")]
+    name: String,
+    #[prost(message, optional, tag = "8")]
+    resources: Option<ResourceRequirements>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct ResourceRequirements {
+    #[prost(map = "string, message", tag = "1")]
+    limits: HashMap<String, Quantity>,
+    #[prost(map = "string, message", tag = "2")]
+    requests: HashMap<String, Quantity>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct Quantity {
+    #[prost(string, tag = "1")]
+    value: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
 struct PodStatus {
     #[prost(message, repeated, tag = "8")]
     containers: Vec<ContainerStatus>,
     #[prost(message, repeated, tag = "10")]
     init_containers: Vec<ContainerStatus>,
+    // Extended resources can also be backed by DRA.
+    #[prost(bytes = "bytes", optional, tag = "18")]
+    extended_resource_claim_status: Option<Bytes>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -112,7 +154,67 @@ struct ResourceHealth {
     resource_id: String,
 }
 
+// Pod status can omit allocations for a container, especially init containers.
+fn covers_requested_devices(spec: &PodSpec, allocations: &[ContainerDevices]) -> bool {
+    if allocations.is_empty() || !spec.resource_claims.is_empty() {
+        return false;
+    }
+
+    let mut expected = HashMap::new();
+    for (is_init, containers) in [(false, &spec.containers), (true, &spec.init_containers)] {
+        for container in containers {
+            let Some(resources) = &container.resources else {
+                continue;
+            };
+            for (name, quantity) in resources.requests.iter().chain(&resources.limits) {
+                if !name.contains('/') {
+                    continue;
+                }
+                // Only use snapshots when counts can be verified without interpreting
+                // Kubernetes quantity suffixes.
+                let Ok(count) = quantity.value.parse::<usize>() else {
+                    return false;
+                };
+                let key = (is_init, container.name.as_str(), name.as_str());
+                if expected.insert(key, count).is_some_and(|old| old != count) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    for container in allocations {
+        for allocation in &container.allocations {
+            let key = (
+                container.init_container,
+                container.name.as_str(),
+                allocation.resource_name.as_str(),
+            );
+            if expected.remove(&key) != Some(allocation.device_ids.len()) {
+                return false;
+            }
+            let mut ids = HashSet::new();
+            if allocation
+                .device_ids
+                .iter()
+                .any(|id| id.is_empty() || !ids.insert(id))
+            {
+                return false;
+            }
+        }
+    }
+
+    expected.values().all(|count| *count == 0)
+}
+
 impl PodSnapshot {
+    /// Return allocations for cold-plug when they cover the Pod's device requests.
+    /// Otherwise the caller can query the PodResources API.
+    pub fn device_plugin_allocations(&self) -> Option<&[ContainerDevices]> {
+        self.complete_device_plugin_allocations
+            .then_some(&self.container_devices)
+    }
+
     fn decode(pod_uid: &str, payload: Bytes) -> Result<Self> {
         let pod = Pod::decode(payload).context("decode GetPod response")?;
         let metadata = pod
@@ -130,7 +232,7 @@ impl PodSnapshot {
             .collect();
 
         let status = pod.status.unwrap_or_default();
-        let container_devices = status
+        let container_devices: Vec<_> = status
             .containers
             .into_iter()
             .map(|status| (status, false))
@@ -165,10 +267,17 @@ impl PodSnapshot {
             })
             .collect();
 
+        let complete_device_plugin_allocations = status.extended_resource_claim_status.is_none()
+            && pod
+                .spec
+                .as_ref()
+                .is_some_and(|spec| covers_requested_devices(spec, &container_devices));
+
         Ok(Self {
             uid: metadata.uid,
             hypervisor_annotations,
             container_devices,
+            complete_device_plugin_allocations,
         })
     }
 }
@@ -207,6 +316,54 @@ pub async fn get_pod_snapshot(socket_path: &str, pod_uid: &str) -> Result<PodSna
 mod tests {
     use super::*;
 
+    fn gpu_container(name: &str, count: &str) -> ContainerSpec {
+        let devices = HashMap::from([(
+            "nvidia.com/gpu".into(),
+            Quantity {
+                value: count.into(),
+            },
+        )]);
+        ContainerSpec {
+            name: name.into(),
+            resources: Some(ResourceRequirements {
+                limits: devices.clone(),
+                requests: devices,
+            }),
+        }
+    }
+
+    #[test]
+    fn incomplete_device_assignments_require_pod_resources() {
+        let mut spec = PodSpec {
+            containers: vec![gpu_container("gpu", "1")],
+            ..Default::default()
+        };
+        let devices = [ContainerDevices {
+            name: "gpu".into(),
+            init_container: false,
+            allocations: vec![DeviceAllocation {
+                resource_name: "nvidia.com/gpu".into(),
+                device_ids: vec!["0".into()],
+            }],
+        }];
+        assert!(covers_requested_devices(&spec, &devices));
+        assert!(!covers_requested_devices(&spec, &[]));
+
+        spec.init_containers.push(gpu_container("init", "1"));
+        assert!(!covers_requested_devices(&spec, &devices));
+
+        spec.init_containers.clear();
+        spec.containers.push(gpu_container("other", "1"));
+        assert!(!covers_requested_devices(&spec, &devices));
+
+        spec.containers = vec![gpu_container("gpu", "2")];
+        assert!(!covers_requested_devices(&spec, &devices));
+
+        spec.containers = vec![gpu_container("gpu", "1")];
+        spec.resource_claims.push(Bytes::new());
+        assert!(!covers_requested_devices(&spec, &devices));
+    }
+
     #[test]
     fn snapshot_keeps_hypervisor_annotations_and_reported_allocations() {
         let initdata_key = format!("{HYPERVISOR_ANNOTATION_PREFIX}cc_init_data");
@@ -216,13 +373,24 @@ mod tests {
                 resource_id: "0".into(),
             }],
         };
-        let pod = Pod {
+        let mut pod = Pod {
             metadata: Some(PodMetadata {
                 uid: "test-pod".into(),
                 annotations: HashMap::from([
                     ("example.com/unrelated".into(), "discard".into()),
                     (initdata_key.clone(), "init-data".into()),
                 ]),
+            }),
+            spec: Some(PodSpec {
+                containers: vec![
+                    gpu_container("gpu", "1"),
+                    ContainerSpec {
+                        name: "cpu".into(),
+                        ..Default::default()
+                    },
+                ],
+                init_containers: vec![gpu_container("init", "1")],
+                ..Default::default()
             }),
             status: Some(PodStatus {
                 init_containers: vec![ContainerStatus {
@@ -239,6 +407,7 @@ mod tests {
                         allocated_resources_status: vec![],
                     },
                 ],
+                ..Default::default()
             }),
         };
 
@@ -269,7 +438,15 @@ mod tests {
                 },
             ]
         );
+        assert_eq!(
+            snapshot.device_plugin_allocations(),
+            Some(snapshot.container_devices.as_slice())
+        );
         assert!(!format!("{snapshot:?}").contains("init-data"));
+
+        pod.status.as_mut().unwrap().extended_resource_claim_status = Some(Bytes::new());
+        let snapshot = PodSnapshot::decode("test-pod", pod.encode_to_vec().into()).unwrap();
+        assert!(snapshot.device_plugin_allocations().is_none());
     }
 
     #[test]
@@ -279,7 +456,7 @@ mod tests {
                 uid: "test-pod".into(),
                 annotations: HashMap::new(),
             }),
-            status: None,
+            ..Default::default()
         };
         let payload: Bytes = pod.encode_to_vec().into();
         assert!(PodSnapshot::decode("other-pod", payload.clone()).is_err());
